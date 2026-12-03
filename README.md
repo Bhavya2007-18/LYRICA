@@ -6,7 +6,17 @@ Browser-based Bring Your Own Music (BYOM) experience that transforms user-upload
 
 - `01_PROJECT_BRIEF.md` – `06_DEVELOPMENT_PLAN.md`: Architecture, visualizer engine spec, audio/lyrics pipeline spec, execution rules, and phased development plan.
 - `backend/`: Python 3.12 + FastAPI audio-processing, transcription, alignment, creative scene planning, and validation service.
-- `frontend/`: *(not yet implemented — deferred per owner priority)*.
+- `frontend/`: Next.js 15 + React 19 + TypeScript immersive Kinetic Botanical Typography visualizer, BYOM Studio, Music Library, and Standalone Playground.
+
+## Frontend Setup & Commands
+
+```bash
+cd frontend
+npm install
+npm run dev      # http://localhost:3000
+npm test         # Vitest engine & contract suite
+npm run build    # Production Next.js build
+```
 
 ## Backend Setup (Python 3.12 + uv)
 

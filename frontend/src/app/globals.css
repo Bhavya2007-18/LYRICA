@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+:root {
+  --bg-obsidian: #050506;
+  --bg-charcoal: #0d0e11;
+  --bg-surface: #14151a;
+  --border-hairline: rgba(244, 239, 230, 0.11);
+  --border-strong: rgba(244, 239, 230, 0.22);
+  --ink-ivory: #f4efe6;
+  --ink-muted: #9e988f;
+  --ink-dim: #66615a;
+  --accent-crimson: #dc1e35;
+  --accent-scarlet: #ff2e47;
+  --accent-cobalt: #1d63ff;
+  --accent-cobalt-glow: #3b82ff;
+  --font-serif-display: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
+  --font-serif-editorial: var(--font-playfair), "Playfair Display", Georgia, serif;
+  --font-sans-ui: var(--font-inter), system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-obsidian);
+  color: var(--ink-ivory);
+  font-family: var(--font-sans-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+::selection {
+  background-color: rgba(220, 30, 53, 0.35);
+  color: var(--ink-ivory);
+}
+
+.font-editorial {
+  font-family: var(--font-serif-display);
+}
+
+.font-editorial-alt {
+  font-family: var(--font-serif-editorial);
+}
+
+/* Custom hairline scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-obsidian);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(244, 239, 230, 0.16);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(244, 239, 230, 0.32);
+}
+
+/* Range inputs styled for minimal studio controls */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgba(244, 239, 230, 0.22);
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: var(--ink-ivory);
+  border: 1px solid var(--bg-obsidian);
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+input[type="range"].studio-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.25);
+  background: var(--accent-scarlet);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
