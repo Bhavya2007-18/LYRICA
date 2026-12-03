@@ -1,0 +1,1 @@
+"""LYRICA backend application package."""
