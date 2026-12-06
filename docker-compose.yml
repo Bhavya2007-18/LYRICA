@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lyrica
+      POSTGRES_PASSWORD: lyrica_dev_password
+      POSTGRES_DB: lyrica
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lyrica"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: lyrica
+      MINIO_ROOT_PASSWORD: lyrica_minio_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        INSTALL_ML: "false"
+    environment:
+      LYRICA_DATABASE_URL: postgresql+asyncpg://lyrica:lyrica_dev_password@postgres:5432/lyrica
+      LYRICA_REDIS_URL: redis://redis:6379/0
+      LYRICA_STORAGE_DIR: /data/storage
+      LYRICA_TEMP_DIR: /data/tmp
+      LYRICA_RUN_INLINE_WORKER: "false"
+      LYRICA_CORS_ORIGINS: http://localhost:3000
+    ports:
+      - "8000:8000"
+    volumes:
+      - shared_storage:/data
+      - model_cache:/root/.cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        INSTALL_ML: "true"
+    command: ["python", "-m", "app.worker.runner"]
+    environment:
+      LYRICA_DATABASE_URL: postgresql+asyncpg://lyrica:lyrica_dev_password@postgres:5432/lyrica
+      LYRICA_REDIS_URL: redis://redis:6379/0
+      LYRICA_STORAGE_DIR: /data/storage
+      LYRICA_TEMP_DIR: /data/tmp
+      LYRICA_WHISPER_DEVICE: cpu
+      LYRICA_WHISPER_COMPUTE_TYPE: int8
+      LYRICA_WHISPER_MODEL_SIZE: small
+      LYRICA_WHISPERX_CACHE_ONLY: "true"
+    volumes:
+      - shared_storage:/data
+      - model_cache:/root/.cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pg_data:
+  minio_data:
+  shared_storage:
+  model_cache:

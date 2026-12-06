@@ -1,0 +1,204 @@
+:root {
+  --bg-obsidian: #050506;
+  --bg-panel: #0a0b0e;
+  --border-hairline: rgba(244, 239, 230, 0.12);
+  --ink-ivory: #f4efe6;
+  --ink-muted: #9e988f;
+  --ink-dim: #66615a;
+  --accent-crimson: #dc1e35;
+  --accent-cobalt: #1d63ff;
+  --font-serif-display: "Cormorant Garamond", Georgia, serif;
+  --font-serif-editorial: "Playfair Display", Georgia, serif;
+  --font-sans-ui: "Inter", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-obsidian);
+  color: var(--ink-ivory);
+  font-family: var(--font-sans-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+.sp-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  background: var(--bg-obsidian);
+  overflow: hidden;
+}
+
+.sp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: rgba(5, 5, 6, 0.94);
+  z-index: 20;
+}
+
+.sp-track-title {
+  font-family: var(--font-serif-display);
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1.1;
+  color: var(--ink-ivory);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-track-artist {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.sp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.sp-badge--ok {
+  border-color: rgba(29, 99, 255, 0.45);
+  color: #9ec0ff;
+}
+
+.sp-badge--crimson {
+  border-color: rgba(220, 30, 53, 0.5);
+  color: #ff8b99;
+}
+
+.sp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  border: 1px solid var(--border-hairline);
+  padding: 6px 9px;
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+.sp-btn:hover {
+  color: var(--ink-ivory);
+  border-color: rgba(244, 239, 230, 0.35);
+}
+
+.sp-btn--primary {
+  background: var(--accent-crimson);
+  border-color: var(--accent-crimson);
+  color: var(--ink-ivory);
+}
+
+.sp-btn--primary:hover {
+  background: #ff2e47;
+  border-color: #ff2e47;
+}
+
+.sp-stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sp-overlay-card {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  background: rgba(5, 5, 6, 0.78);
+}
+
+.sp-drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: rgba(9, 10, 13, 0.97);
+  padding: 16px;
+  overflow-y: auto;
+  gap: 14px;
+}
+
+.sp-footer {
+  border-top: 1px solid var(--border-hairline);
+  background: rgba(5, 5, 6, 0.96);
+  padding: 10px 14px 12px;
+  z-index: 20;
+}
+
+.sp-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.sp-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgba(244, 239, 230, 0.22);
+}
+
+.sp-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: var(--ink-ivory);
+}
+
+.sp-input,
+.sp-textarea,
+.sp-select {
+  width: 100%;
+  background: #050506;
+  color: var(--ink-ivory);
+  border: 1px solid var(--border-hairline);
+  padding: 8px 10px;
+  font-size: 12px;
+  font-family: var(--font-sans-ui);
+}
+
+.sp-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+}

@@ -7,6 +7,7 @@ user-safe error responses (never leaking stack traces or server paths).
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,9 @@ from app.transcription.engine import (
     create_transcriber,
     evaluate_transcript_quality,
 )
+
+
+logger = logging.getLogger("lyrica.jobs")
 
 
 def _utcnow() -> datetime:
@@ -218,6 +222,7 @@ class JobManager:
         except TranscriptionError as exc:
             self._fail(record, exc.code, exc.message)
         except Exception:
+            logger.exception("Unhandled error in transcription job %s", record.job_id)
             # Never leak internal stack traces or filesystem paths
             self._fail(
                 record,
@@ -243,19 +248,39 @@ class JobManager:
         await asyncio.to_thread(decode_to_mono_wav, record.source_path, wav_path)
 
         # Stage 3: Transcribe original audio first (least expensive pipeline)
-        self._update_stage(record, JobStage.TRANSCRIBING, 0.45)
+        self._update_stage(record, JobStage.TRANSCRIBING, 0.30)
         transcriber = self._transcriber or create_transcriber(
             self._settings.transcription_backend,
             device=self._settings.whisper_device,
             compute_type=self._settings.whisper_compute_type,
         )
         model_size = record.options.model_size or self._settings.whisper_model_size
-        transcript = await asyncio.to_thread(
-            transcriber.transcribe,
-            wav_path,
-            language=record.options.language,
-            model_size=model_size,
-        )
+
+        def _on_transcribe_progress(frac: float) -> None:
+            self._update_stage(record, JobStage.TRANSCRIBING, 0.30 + frac * 0.48)
+
+        def _call_transcribe(target: Path, with_progress: bool = True):
+            kwargs: dict[str, object] = {
+                "language": record.options.language,
+                "model_size": model_size,
+            }
+            if with_progress:
+                try:
+                    return transcriber.transcribe(
+                        target,
+                        language=record.options.language,
+                        model_size=model_size,
+                        on_progress=_on_transcribe_progress,
+                    )
+                except TypeError:
+                    pass
+            return transcriber.transcribe(
+                target,
+                language=record.options.language,
+                model_size=model_size,
+            )
+
+        transcript = await asyncio.to_thread(_call_transcribe, wav_path, True)
 
         quality = evaluate_transcript_quality(
             transcript,
@@ -265,27 +290,25 @@ class JobManager:
         used_vocal_isolation = False
 
         # Stage 4: Optional Demucs vocal isolation when justified
+        # Only auto-run Demucs on CPU if transcript is completely empty (Demucs on CPU is very slow)
         should_isolate = (
             record.options.vocal_isolation == "always"
             or (
                 record.options.vocal_isolation == "auto"
                 and self._settings.enable_vocal_isolation
-                and quality.is_low_quality
+                and quality.word_count == 0
             )
         )
         if should_isolate:
             if demucs_available():
-                self._update_stage(record, JobStage.ISOLATING_VOCALS, 0.65)
+                self._update_stage(record, JobStage.ISOLATING_VOCALS, 0.78)
                 stems_dir = record.source_path.parent / "stems"
                 vocals_wav = await asyncio.to_thread(
                     isolate_vocals, wav_path, stems_dir
                 )
                 if vocals_wav is not None:
                     retry_transcript = await asyncio.to_thread(
-                        transcriber.transcribe,
-                        vocals_wav,
-                        language=record.options.language,
-                        model_size=model_size,
+                        _call_transcribe, vocals_wav, False
                     )
                     retry_quality = evaluate_transcript_quality(
                         retry_transcript,
@@ -311,8 +334,13 @@ class JobManager:
             )
 
         # Stage 5: Align recognized words against the ORIGINAL audio timeline
-        self._update_stage(record, JobStage.ALIGNING, 0.8)
-        aligned = await asyncio.to_thread(self._aligner.align, wav_path, transcript)
+        # faster-whisper already returns native word_timestamps=True; only run heavy
+        # WhisperX forced alignment when explicitly enabled (avoids multi-hundred-MB downloads).
+        self._update_stage(record, JobStage.ALIGNING, 0.85)
+        if self._settings.enable_whisperx_alignment:
+            aligned = await asyncio.to_thread(self._aligner.align, wav_path, transcript)
+        else:
+            aligned = transcript
 
         # Stage 6: Build and validate canonical LyricsDocument
         self._update_stage(record, JobStage.FINALIZING, 0.92)

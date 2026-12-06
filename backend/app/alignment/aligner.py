@@ -41,12 +41,20 @@ class WhisperXAligner:
         if not self.is_available() or not result.segments:
             return result
 
+        from app.alignment.forced_aligner import check_cached_align_models
+
+        lang = result.language or "en"
+        cached = check_cached_align_models()
+        if lang in cached and not cached[lang]:
+            return result
+
         try:
             import whisperx  # type: ignore[import-not-found]
 
-            lang = result.language or "en"
             align_model, metadata = whisperx.load_align_model(
-                language_code=lang, device=self._device
+                language_code=lang,
+                device=self._device,
+                model_cache_only=True,
             )
             audio = whisperx.load_audio(str(audio_path))
             raw_segments = [

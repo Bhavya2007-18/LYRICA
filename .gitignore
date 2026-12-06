@@ -16,11 +16,13 @@ backend/tmp/
 backend/.env
 *.tmp
 
-# Frontend (future)
+# Frontend & Extension
 frontend/node_modules/
 frontend/.next/
 frontend/out/
 frontend/.env*.local
+extension/node_modules/
+extension/dist/
 
 # OS & Editors
 .DS_Store

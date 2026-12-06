@@ -1,0 +1,26 @@
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.12 python3.12-venv python3-pip ffmpeg libsndfile1 git \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY pyproject.toml ./
+COPY app ./app
+COPY scripts ./scripts
+COPY eval ./eval
+
+RUN python3.12 -m pip install --upgrade pip && \
+    python3.12 -m pip install --index-url https://download.pytorch.org/whl/cu124 torch torchaudio && \
+    python3.12 -m pip install ".[ml]" asyncpg
+
+ENV LYRICA_WHISPER_DEVICE=cuda \
+    LYRICA_WHISPER_COMPUTE_TYPE=float16 \
+    LYRICA_WHISPER_MODEL_SIZE=large-v3 \
+    LYRICA_RUN_INLINE_WORKER=false
+
+CMD ["python3.12", "-m", "app.worker.runner"]

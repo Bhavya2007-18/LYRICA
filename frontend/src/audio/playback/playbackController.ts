@@ -31,6 +31,7 @@ export class PlaybackController implements PlaybackClock {
   private listeners = new Set<(state: PlaybackStateEvent) => void>();
   private lastError: string | null = null;
   private _isSeeking = false;
+  private calibrationOffsetMs = 0;
 
   constructor() {
     this.audioEl = new Audio();
@@ -95,6 +96,24 @@ export class PlaybackController implements PlaybackClock {
     this.audioEl.load();
     this.analyzer.reset();
     this.emit();
+  }
+
+  /** Stream original audio from backend HTTP Range endpoint when local blob is absent. */
+  loadUrl(url: string): void {
+    this.lastError = null;
+    this.pause();
+    if (this.currentObjectUrl) {
+      URL.revokeObjectURL(this.currentObjectUrl);
+      this.currentObjectUrl = null;
+    }
+    this.audioEl.src = url;
+    this.audioEl.load();
+    this.analyzer.reset();
+    this.emit();
+  }
+
+  setCalibrationOffsetMs(offsetMs: number): void {
+    this.calibrationOffsetMs = clamp(offsetMs, -150, 150);
   }
 
   async play(): Promise<void> {
@@ -165,10 +184,23 @@ export class PlaybackController implements PlaybackClock {
     const duration = Number.isFinite(this.audioEl.duration)
       ? this.audioEl.duration
       : 0;
+    const rawTime = Number.isFinite(this.audioEl.currentTime)
+      ? this.audioEl.currentTime
+      : 0;
+    const outputLatency =
+      this.audioCtx &&
+      typeof (this.audioCtx as AudioContext & { outputLatency?: number })
+        .outputLatency === "number"
+        ? (this.audioCtx as AudioContext & { outputLatency?: number })
+            .outputLatency || 0
+        : 0;
+    const compensated = clamp(
+      rawTime - outputLatency + this.calibrationOffsetMs / 1000,
+      0,
+      duration > 0 ? duration : Math.max(0, rawTime),
+    );
     return {
-      currentTime: Number.isFinite(this.audioEl.currentTime)
-        ? this.audioEl.currentTime
-        : 0,
+      currentTime: compensated,
       duration,
       isPlaying: !this.audioEl.paused && !this.audioEl.ended,
       playbackRate: this.audioEl.playbackRate || 1,

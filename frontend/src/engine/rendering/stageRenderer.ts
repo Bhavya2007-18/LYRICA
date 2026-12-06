@@ -12,12 +12,12 @@ import {
   type PaletteTokens,
 } from "@/engine/scenes/presets";
 import { buildDefaultScenesFromLyrics } from "@/engine/scenes/sceneManager";
-import {
-  evaluateFrame,
-  type EvaluatedFrame,
-  type EvaluatedRenderElement,
-} from "@/engine/timeline/evaluator";
+import { evaluateFrame, type EvaluatedFrame, type EvaluatedRenderElement } from "@/engine/timeline/evaluator";
+import { TypeGardenLayer } from "@/engine/typeGarden/typeGardenLayer";
 import { clearTypographyCache } from "@/engine/typography/layout";
+import { LyricEventDispatcher } from "@/lyrics/timeline/eventDispatcher";
+import { LyricTimeline } from "@/lyrics/timeline/lyricTimeline";
+import { TimelineCursor } from "@/lyrics/timeline/timelineCursor";
 import { FrameDiagnostics } from "./diagnostics";
 import { ParticleCanvasRenderer } from "./particleCanvas";
 
@@ -43,6 +43,8 @@ export class VisualizerRuntime {
   private container: HTMLElement;
   private canvasEl: HTMLCanvasElement;
   private particleRenderer: ParticleCanvasRenderer;
+  private gardenCanvasEl: HTMLCanvasElement;
+  private gardenLayer: TypeGardenLayer;
   private backSvg: SVGSVGElement;
   private frontSvg: SVGSVGElement;
   private editorialFrameEl: HTMLDivElement;
@@ -55,6 +57,9 @@ export class VisualizerRuntime {
   private clock: PlaybackClock | null = null;
   private audioProvider: (() => AudioFeatures) | null = null;
   private lyrics: LyricsDocument | null = null;
+  private timeline: LyricTimeline = new LyricTimeline(null);
+  private cursor: TimelineCursor = new TimelineCursor(this.timeline);
+  private dispatcher: LyricEventDispatcher = new LyricEventDispatcher();
   private scenes: ScenePlan[] = [];
   private settings: VisualizerSettings = { ...DEFAULT_VISUALIZER_SETTINGS };
 
@@ -154,6 +159,20 @@ export class VisualizerRuntime {
     this.frontSvg = this.createSvgLayer("4");
     this.container.appendChild(this.frontSvg);
 
+    // Layer 3b: Type Garden Canvas layer (active when preset === "type-garden")
+    this.gardenCanvasEl = document.createElement("canvas");
+    Object.assign(this.gardenCanvasEl.style, {
+      position: "absolute",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      pointerEvents: "none",
+      zIndex: "5",
+      display: "none",
+    });
+    this.container.appendChild(this.gardenCanvasEl);
+    this.gardenLayer = new TypeGardenLayer(this.gardenCanvasEl);
+
     // Diagnostics HUD overlay (updated at 4Hz directly via DOM)
     this.diagnosticsEl = document.createElement("div");
     Object.assign(this.diagnosticsEl.style, {
@@ -202,6 +221,7 @@ export class VisualizerRuntime {
     const h = Math.max(320, Math.round(rect.height || window.innerHeight || 720));
     this.viewport = { width: w, height: h };
     this.particleRenderer.resize(w, h);
+    this.gardenLayer.resize(w, h);
     this.backSvg.setAttribute("viewBox", `0 0 ${w} ${h}`);
     this.frontSvg.setAttribute("viewBox", `0 0 ${w} ${h}`);
   }
@@ -217,12 +237,24 @@ export class VisualizerRuntime {
 
   setLyrics(lyrics: LyricsDocument | null, scenes?: ScenePlan[] | null): void {
     this.lyrics = lyrics;
+    this.timeline = new LyricTimeline(lyrics);
+    this.cursor = new TimelineCursor(this.timeline);
+    this.dispatcher.reset();
+    this.gardenLayer.clearCache();
     this.scenes =
       scenes && scenes.length > 0
         ? scenes
         : buildDefaultScenesFromLyrics(lyrics);
     this.renderedLineKey = "";
     this.renderOnce();
+  }
+
+  exportGardenPng(): string {
+    return this.gardenLayer.exportPng();
+  }
+
+  exportGardenSvg(): string {
+    return this.gardenLayer.exportSvg();
   }
 
   setScenes(scenes: ScenePlan[]): void {
@@ -323,8 +355,28 @@ export class VisualizerRuntime {
     // 3. Layered SVG botanical artwork
     this.syncIllustrations(frame.illustrations, frame.palette);
 
-    // 4. Kinetic Editorial Typography
-    this.syncTypography(frame);
+    // 4. Typography Layer: Type Garden Canvas mode OR Editorial DOM mode
+    const isTypeGarden = this.settings.preset === "type-garden";
+    this.gardenCanvasEl.style.display = isTypeGarden ? "block" : "none";
+    this.lyricLayerEl.style.display = isTypeGarden ? "none" : "flex";
+
+    const cursorSnap = this.cursor.at(frame.time);
+    this.dispatcher.update(
+      cursorSnap,
+      Boolean(this.clock?.getSnapshot().isSeeking),
+    );
+
+    if (isTypeGarden) {
+      this.gardenLayer.render({
+        time: frame.time,
+        snapshot: cursorSnap,
+        palette: frame.palette,
+        audio,
+        settings: this.settings,
+      });
+    } else {
+      this.syncTypography(frame);
+    }
 
     // 5. Throttled diagnostics HUD (4Hz direct textContent)
     if (this.settings.showDiagnostics && nowMs - this.lastDiagPaintMs > 250) {
@@ -568,6 +620,7 @@ export class VisualizerRuntime {
     this.stop();
     this.resizeObserver.disconnect();
     this.particleRenderer.destroy();
+    this.gardenLayer.destroy();
     this.mountedIllustrations.clear();
     this.onFrameListeners.clear();
     this.container.innerHTML = "";

@@ -5,8 +5,19 @@ Browser-based Bring Your Own Music (BYOM) experience that transforms user-upload
 ## Repository Layout
 
 - `01_PROJECT_BRIEF.md` – `06_DEVELOPMENT_PLAN.md`: Architecture, visualizer engine spec, audio/lyrics pipeline spec, execution rules, and phased development plan.
-- `backend/`: Python 3.12 + FastAPI audio-processing, transcription, alignment, creative scene planning, and validation service.
-- `frontend/`: Next.js 15 + React 19 + TypeScript immersive Kinetic Botanical Typography visualizer, BYOM Studio, Music Library, and Standalone Playground.
+- `backend/`: Python 3.12 + FastAPI audio-processing, transcription, alignment, creative scene planning, and synchronized lyrics lookup service.
+- `frontend/`: Next.js 15 + React 19 + TypeScript BYOM studio and Type Garden visualizer.
+- `extension/`: Chrome Manifest V3 Side Panel extension for YouTube Music sharing the Type Garden & synchronization engine directly from `frontend/src/`.
+
+## Chrome Extension (YouTube Music Companion)
+
+```bash
+cd extension
+npm install
+npm run build    # outputs unpacked extension to extension/dist/
+```
+
+Load in Chrome: open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `d:\CODING\LYRICA\extension\dist`. Then open [YouTube Music](https://music.youtube.com), play a song, and click the LYRICA toolbar icon to open the Side Panel.
 
 ## Frontend Setup & Commands
 

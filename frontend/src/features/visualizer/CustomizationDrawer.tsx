@@ -1,6 +1,6 @@
 "use client";
 
-import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { Download, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import type {
   PaletteId,
   TypographyFontFamily,
@@ -20,6 +20,7 @@ interface CustomizationDrawerProps {
   settings: VisualizerSettings;
   onChange: (next: VisualizerSettings) => void;
   onClose: () => void;
+  onExportPoster?: (format: "png" | "svg") => void;
 }
 
 export function CustomizationDrawer({
@@ -27,6 +28,7 @@ export function CustomizationDrawer({
   settings,
   onChange,
   onClose,
+  onExportPoster,
 }: CustomizationDrawerProps) {
   if (!open) return null;
 
@@ -217,7 +219,52 @@ export function CustomizationDrawer({
           ))}
         </div>
 
-        {/* 5. Accessibility & Diagnostics */}
+        {/* 5. Audio Sync Calibration & Poster Export */}
+        <div className="space-y-4 border-t border-[rgba(244,239,230,0.1)] pt-5">
+          <div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#b9b2a8]">Audio Sync Calibration</span>
+              <span className="font-mono text-[11px] text-[#9e988f]">
+                {(settings.audioLatencyOffsetMs ?? 0) >= 0 ? "+" : ""}
+                {settings.audioLatencyOffsetMs ?? 0} ms
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-150}
+              max={150}
+              step={5}
+              value={settings.audioLatencyOffsetMs ?? 0}
+              onChange={(e) =>
+                update("audioLatencyOffsetMs", Number(e.target.value))
+              }
+              className="studio-slider mt-2 w-full"
+            />
+          </div>
+
+          {onExportPoster && settings.preset === "type-garden" && (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => onExportPoster("png")}
+                className="inline-flex items-center justify-center gap-1.5 border border-[rgba(244,239,230,0.2)] py-2 text-[10px] uppercase tracking-[0.18em] text-[#f4efe6] hover:border-[#dc1e35]"
+              >
+                <Download className="h-3 w-3" />
+                Export PNG
+              </button>
+              <button
+                type="button"
+                onClick={() => onExportPoster("svg")}
+                className="inline-flex items-center justify-center gap-1.5 border border-[rgba(244,239,230,0.2)] py-2 text-[10px] uppercase tracking-[0.18em] text-[#f4efe6] hover:border-[#1d63ff]"
+              >
+                <Download className="h-3 w-3" />
+                Export SVG
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 6. Accessibility & Diagnostics */}
         <div className="space-y-3 border-t border-[rgba(244,239,230,0.1)] pt-5">
           <label className="flex cursor-pointer items-center justify-between text-xs">
             <span className="text-[#b9b2a8]">Reduced Motion</span>

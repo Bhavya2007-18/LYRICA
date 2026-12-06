@@ -26,7 +26,13 @@ def _poll_until_terminal(client: TestClient, job_id: str, timeout: float = 10.0)
 
 def test_health_and_full_transcription_lifecycle_and_cleanup(tmp_path: Path) -> None:
     temp_jobs = tmp_path / "jobs"
-    settings = Settings(temp_dir=temp_jobs, max_upload_mb=5, max_duration_seconds=60.0)
+    settings = Settings(
+        temp_dir=temp_jobs,
+        max_upload_mb=5,
+        max_duration_seconds=60.0,
+        enable_whisperx_alignment=False,
+        run_inline_worker=False,
+    )
     app = create_app(settings=settings, transcriber=FakeTranscriber())
 
     wav_path = make_sine_audio(tmp_path / "track.wav", duration=2.0, fmt="wav")

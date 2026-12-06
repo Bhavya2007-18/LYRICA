@@ -19,11 +19,14 @@ import {
   BackendApiError,
   checkBackendHealth,
   deleteTranscriptionJob,
-  getTranscriptionJob,
-  getTranscriptionResult,
   requestScenePlans,
-  submitTranscriptionJob,
 } from "@/services/api";
+import {
+  deleteRemoteSong,
+  getSongTimeline,
+  subscribeSongEvents,
+  uploadSong,
+} from "@/services/songsApi";
 
 export function StudioWorkspace() {
   const router = useRouter();
@@ -32,7 +35,7 @@ export function StudioWorkspace() {
   const [health, setHealth] = useState<BackendHealthResponse | null>(null);
   const [consentTrack, setConsentTrack] = useState<TrackItem | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const pollTimers = useRef<Map<string, number>>(new Map());
+  const sseUnsubs = useRef<Map<string, () => void>>(new Map());
 
   useEffect(() => {
     const stored = loadLibraryTracks();
@@ -41,14 +44,19 @@ export function StudioWorkspace() {
 
     void checkBackendHealth().then(setHealth);
 
-    const timers = pollTimers.current;
+    const subs = sseUnsubs.current;
     return () => {
-      for (const id of timers.values()) {
-        window.clearTimeout(id);
+      for (const unsub of subs.values()) {
+        unsub();
       }
-      timers.clear();
+      subs.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!consentTrack) return;
+    void checkBackendHealth().then(setHealth);
+  }, [consentTrack]);
 
   const persistTracks = useCallback(
     (updater: (prev: TrackItem[]) => TrackItem[]) => {
@@ -99,58 +107,11 @@ export function StudioWorkspace() {
     setSelectedId(id);
   };
 
-  const pollJob = useCallback(
-    (trackId: string, jobId: string) => {
-      const tick = async () => {
-        try {
-          const job = await getTranscriptionJob(jobId);
-          if (job.status === "completed") {
-            const lyrics = await getTranscriptionResult(jobId);
-            let scenes = null;
-            try {
-              const sceneRes = await requestScenePlans(lyrics, { useAi: false });
-              scenes = sceneRes.scenes;
-            } catch {
-              // Deterministic client fallback handles scene creation seamlessly
-            }
-            persistTracks((prev) =>
-              prev.map((t) =>
-                t.id === trackId
-                  ? {
-                      ...t,
-                      processingStatus: "completed",
-                      processingStage: "done",
-                      processingProgress: 1,
-                      processingError: null,
-                      lyrics,
-                      scenes,
-                    }
-                  : t,
-              ),
-            );
-            pollTimers.current.delete(trackId);
-            return;
-          }
-
-          if (job.status === "failed" || job.status === "cancelled") {
-            persistTracks((prev) =>
-              prev.map((t) =>
-                t.id === trackId
-                  ? {
-                      ...t,
-                      processingStatus: "failed",
-                      processingStage: job.stage,
-                      processingError:
-                        job.error?.message ||
-                        "Transcription failed. You can still enter or import lyrics manually.",
-                    }
-                  : t,
-              ),
-            );
-            pollTimers.current.delete(trackId);
-            return;
-          }
-
+  const watchSongJob = useCallback(
+    (trackId: string, songId: string) => {
+      sseUnsubs.current.get(trackId)?.();
+      const unsub = subscribeSongEvents(songId, {
+        onProgress: (job) => {
           persistTracks((prev) =>
             prev.map((t) =>
               t.id === trackId
@@ -159,34 +120,77 @@ export function StudioWorkspace() {
                     processingStatus:
                       job.status === "processing" ? "processing" : "queued",
                     processingStage: job.stage,
-                    processingProgress: job.progress,
+                    processingProgress: job.overall_progress,
+                    processingStages: job.stages,
+                    processingWarnings: job.warnings,
                   }
                 : t,
             ),
           );
-
-          const nextTimer = window.setTimeout(tick, 1200);
-          pollTimers.current.set(trackId, nextTimer);
-        } catch (err) {
+        },
+        onReady: async (job) => {
+          sseUnsubs.current.delete(trackId);
+          try {
+            const lyrics = await getSongTimeline(songId);
+            let scenes = null;
+            try {
+              const sceneRes = await requestScenePlans(lyrics, { useAi: false });
+              scenes = sceneRes.scenes;
+            } catch {
+              // Deterministic client fallback
+            }
+            persistTracks((prev) =>
+              prev.map((t) =>
+                t.id === trackId
+                  ? {
+                      ...t,
+                      processingStatus: "completed",
+                      processingStage: "ready",
+                      processingProgress: 1,
+                      processingStages: job.stages,
+                      processingWarnings: job.warnings,
+                      processingError: null,
+                      lyrics,
+                      scenes,
+                    }
+                  : t,
+              ),
+            );
+          } catch (err) {
+            persistTracks((prev) =>
+              prev.map((t) =>
+                t.id === trackId
+                  ? {
+                      ...t,
+                      processingStatus: "failed",
+                      processingError:
+                        err instanceof Error
+                          ? err.message
+                          : "Could not load aligned timeline.",
+                    }
+                  : t,
+              ),
+            );
+          }
+        },
+        onError: (msg, job) => {
+          sseUnsubs.current.delete(trackId);
           persistTracks((prev) =>
             prev.map((t) =>
               t.id === trackId
                 ? {
                     ...t,
                     processingStatus: "failed",
-                    processingError:
-                      err instanceof Error
-                        ? err.message
-                        : "Lost connection while polling transcription status.",
+                    processingStage: job?.stage ?? "failed",
+                    processingStages: job?.stages ?? t.processingStages,
+                    processingError: msg,
                   }
                 : t,
             ),
           );
-          pollTimers.current.delete(trackId);
-        }
-      };
-
-      void tick();
+        },
+      });
+      sseUnsubs.current.set(trackId, unsub);
     },
     [persistTracks],
   );
@@ -229,8 +233,9 @@ export function StudioWorkspace() {
     );
 
     try {
-      const job = await submitTranscriptionJob(blob, track.fileName, {
+      const { song, job } = await uploadSong(blob, track.fileName, {
         vocalIsolation: "auto",
+        enableAlignment: true,
         onUploadProgress: (frac) => setUploadProgress(frac),
       });
       setUploadProgress(null);
@@ -240,16 +245,18 @@ export function StudioWorkspace() {
           t.id === track.id
             ? {
                 ...t,
+                backendSongId: song.id,
                 backendJobId: job.job_id,
                 processingStatus: job.status === "failed" ? "failed" : "queued",
                 processingStage: job.stage,
-                processingProgress: job.progress,
+                processingProgress: job.overall_progress,
+                processingStages: job.stages,
               }
             : t,
         ),
       );
 
-      pollJob(track.id, job.job_id);
+      watchSongJob(track.id, song.id);
     } catch (err) {
       setUploadProgress(null);
       const message =
@@ -271,12 +278,11 @@ export function StudioWorkspace() {
   };
 
   const handleRemoveTrack = async (track: TrackItem) => {
-    const timer = pollTimers.current.get(track.id);
-    if (timer) {
-      window.clearTimeout(timer);
-      pollTimers.current.delete(track.id);
-    }
-    if (track.backendJobId) {
+    sseUnsubs.current.get(track.id)?.();
+    sseUnsubs.current.delete(track.id);
+    if (track.backendSongId) {
+      void deleteRemoteSong(track.backendSongId);
+    } else if (track.backendJobId) {
       void deleteTranscriptionJob(track.backendJobId);
     }
     await deleteTrackAudioBlob(track.id);

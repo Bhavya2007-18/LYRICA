@@ -3,15 +3,18 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Download,
   FileText,
   Play,
   Plus,
+  RefreshCw,
   Save,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import type { LyricLine, LyricsDocument } from "@/types/contracts";
+import { getSongExportUrl } from "@/services/songsApi";
 import {
   BILINGUAL_DEMO_LYRICS,
   buildPlaygroundLyricsFromText,
@@ -27,10 +30,13 @@ interface LyricsEditorDrawerProps {
   open: boolean;
   isPlaygroundMode: boolean;
   trackDuration: number;
+  backendSongId?: string | null;
   lyrics: LyricsDocument | null;
   onClose: () => void;
   onSaveLyrics: (doc: LyricsDocument) => void;
   onSeekAndPlay: (seconds: number) => void;
+  onRealignLine?: (lineId: string, updatedDoc: LyricsDocument) => void;
+  onAlignOfficialLyrics?: (rawText: string) => void;
   onRequestBackendTranscribe?: () => void;
 }
 
@@ -38,10 +44,13 @@ export function LyricsEditorDrawer({
   open,
   isPlaygroundMode,
   trackDuration,
+  backendSongId = null,
   lyrics,
   onClose,
   onSaveLyrics,
   onSeekAndPlay,
+  onRealignLine,
+  onAlignOfficialLyrics,
   onRequestBackendTranscribe,
 }: LyricsEditorDrawerProps) {
   const [tab, setTab] = useState<"lines" | "import" | "playground">(
@@ -338,6 +347,29 @@ export function LyricsEditorDrawer({
                           className="w-16 border border-[rgba(244,239,230,0.14)] bg-[#0c0d10] px-1.5 py-0.5 font-mono text-[11px] text-[#f4efe6]"
                         />
                       </label>
+                      {backendSongId && onRealignLine && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sorted = [...draftLines].sort(
+                              (a, b) => a.start - b.start,
+                            );
+                            onRealignLine(line.id, {
+                              id: lyrics?.id || `lyrics-${Date.now()}`,
+                              language: lyrics?.language ?? "en",
+                              source: "edited",
+                              version: (lyrics?.version ?? 0) + 1,
+                              duration: trackDuration || lyrics?.duration || undefined,
+                              lines: sorted,
+                            });
+                          }}
+                          title="Re-align this line against stored vocals"
+                          className="inline-flex items-center gap-1 border border-[rgba(29,99,255,0.4)] px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[#8ab4ff] hover:border-[#3b82ff] hover:text-white"
+                        >
+                          <RefreshCw className="h-2.5 w-2.5" />
+                          Re-align
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => removeLine(idx)}
@@ -409,6 +441,40 @@ export function LyricsEditorDrawer({
                 Import Plain Lines
               </button>
             </div>
+            {backendSongId && onAlignOfficialLyrics && (
+              <button
+                type="button"
+                disabled={!importText.trim()}
+                onClick={() => onAlignOfficialLyrics(importText)}
+                className="flex w-full items-center justify-center gap-2 bg-[#dc1e35] py-2.5 text-[11px] uppercase tracking-[0.18em] text-[#f4efe6] hover:bg-[#ff2e47] disabled:opacity-40"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Force-Align Official Lyrics to Audio
+              </button>
+            )}
+            {backendSongId && (
+              <div className="border-t border-[rgba(244,239,230,0.1)] pt-4">
+                <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-[0.2em] text-[#9e988f]">
+                  <Download className="h-3 w-3" />
+                  Export Aligned Timeline
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {(["lrc", "elrc", "ass", "srt", "vtt", "json"] as const).map(
+                    (fmt) => (
+                      <a
+                        key={fmt}
+                        href={getSongExportUrl(backendSongId, fmt)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="border border-[rgba(244,239,230,0.16)] px-3 py-1 font-mono text-[10px] uppercase text-[#b9b2a8] hover:border-[#f4efe6] hover:text-white"
+                      >
+                        .{fmt}
+                      </a>
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

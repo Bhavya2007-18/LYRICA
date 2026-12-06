@@ -158,7 +158,7 @@ describe("Deterministic Visualizer Engine", () => {
       },
     ]);
     expect(bad.valid).toBe(false);
-    expect(PRESET_LIST.length).toBe(5);
+    expect(PRESET_LIST.length).toBe(6);
   });
 
   it("parses LRC and plain lyrics without fabricating word-level timestamps", () => {

@@ -99,6 +99,23 @@ export interface PresetDefinition {
 }
 
 export const PRESETS: Record<VisualizerPresetId, PresetDefinition> = {
+  "type-garden": {
+    id: "type-garden",
+    name: "Type Garden",
+    subtitle: "Syllable-driven botanical stems, leaves & roses sprouting directly from letterforms",
+    defaultPalette: "noir-crimson",
+    defaultTypography: "serif-display",
+    defaultReveal: "word-by-word",
+    botanicalOpacity: 0.22,
+    vineComplexity: 0.4,
+    particleStyle: "petals",
+    particleMultiplier: 0.7,
+    kineticFragmentation: false,
+    audioMotionMultiplier: 1.0,
+    showEditorialFrame: true,
+    typographyScale: 1.0,
+    atmosphereIntensity: 0.65,
+  },
   "botanical-noir": {
     id: "botanical-noir",
     name: "Botanical Noir",
@@ -189,7 +206,7 @@ export const PRESETS: Record<VisualizerPresetId, PresetDefinition> = {
 export const PRESET_LIST: PresetDefinition[] = Object.values(PRESETS);
 
 export const DEFAULT_VISUALIZER_SETTINGS: VisualizerSettings = {
-  preset: "botanical-noir",
+  preset: "type-garden",
   palette: "noir-crimson",
   typographyStyle: "serif-display",
   revealMode: "word-by-word",
@@ -198,6 +215,7 @@ export const DEFAULT_VISUALIZER_SETTINGS: VisualizerSettings = {
   floralScale: 1.0,
   atmosphere: 0.72,
   audioReactivity: 1.0,
+  audioLatencyOffsetMs: 0,
   reducedMotion: false,
   showDiagnostics: false,
 };

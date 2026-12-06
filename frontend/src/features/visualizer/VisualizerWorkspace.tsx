@@ -7,6 +7,7 @@ import {
   Activity,
   ArrowLeft,
   FileEdit,
+  Loader2,
   Maximize2,
   Minimize2,
   Pause,
@@ -15,6 +16,7 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -27,6 +29,7 @@ import type {
   VisualizerSettings,
 } from "@/types/contracts";
 import { PlaybackController } from "@/audio/playback/playbackController";
+import { ConsentModal } from "@/components/ConsentModal";
 import { VisualizerStage } from "@/components/VisualizerStage";
 import { VirtualClock } from "@/engine/core/clock";
 import type { VisualizerRuntime } from "@/engine/rendering/stageRenderer";
@@ -46,6 +49,21 @@ import {
   saveVisualizerSettings,
 } from "@/lyrics/storage/libraryStore";
 import { formatTime } from "@/lyrics/synchronization/lyricUtils";
+import {
+  BackendApiError,
+  checkBackendHealth,
+  requestScenePlans,
+} from "@/services/api";
+import {
+  alignUserLyrics,
+  cancelSongJob,
+  getSongAudioUrl,
+  getSongTimeline,
+  realignSongLines,
+  saveSongLyrics,
+  subscribeSongEvents,
+  uploadSong,
+} from "@/services/songsApi";
 
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -86,6 +104,14 @@ export function VisualizerWorkspace() {
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [backendReachable, setBackendReachable] = useState(false);
+  const [retentionSeconds, setRetentionSeconds] = useState(3600);
+  const [transcribeStatus, setTranscribeStatus] = useState<string | null>(null);
+  const [transcribeProgress, setTranscribeProgress] = useState<number>(0);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [emptyPromptDismissed, setEmptyPromptDismissed] = useState(false);
+  const sseUnsubRef = useRef<(() => void) | null>(null);
 
   const isPlaygroundMode = !activeTrack;
 
@@ -167,20 +193,32 @@ export function VisualizerWorkspace() {
     );
     setDuration(found.duration);
     setIsPlaying(false);
+    setEmptyPromptDismissed(false);
+    setTranscribeStatus(null);
+
+    void checkBackendHealth().then((h) => {
+      setBackendReachable(h !== null);
+      if (h?.limits.retention_ttl_seconds) {
+        setRetentionSeconds(h.limits.retention_ttl_seconds);
+      }
+    });
 
     if (!mediaClockReady || !playbackRef.current) return;
     let cancelled = false;
 
     void loadTrackAudioBlob(found.id).then((blob) => {
       if (cancelled || !playbackRef.current) return;
-      if (!blob) {
+      if (blob) {
+        playbackRef.current.loadBlob(blob);
+        void playbackRef.current.play();
+      } else if (found.backendSongId) {
+        playbackRef.current.loadUrl(getSongAudioUrl(found.backendSongId));
+        void playbackRef.current.play();
+      } else {
         setAudioLoadError(
           "Audio file blob is missing from browser storage. Re-import this song in Studio & Library.",
         );
-        return;
       }
-      playbackRef.current.loadBlob(blob);
-      void playbackRef.current.play();
     });
 
     return () => {
@@ -329,6 +367,23 @@ export function VisualizerWorkspace() {
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
+  useEffect(() => {
+    playbackRef.current?.setCalibrationOffsetMs(
+      settings.audioLatencyOffsetMs ?? 0,
+    );
+  }, [settings.audioLatencyOffsetMs, mediaClockReady]);
+
+  // Re-sync stage immediately when returning from a suspended browser tab
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "visible") {
+        runtimeRef.current?.renderOnce();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
   const updateSettings = useCallback((next: VisualizerSettings) => {
     setSettings(next);
     saveVisualizerSettings(next);
@@ -354,6 +409,220 @@ export function VisualizerWorkspace() {
       virtualClock.setDuration(nextDur);
       virtualClock.restart();
       setDuration(nextDur);
+    }
+  };
+
+  useEffect(() => {
+    if (!consentOpen) return;
+    void checkBackendHealth().then((h) => {
+      setBackendReachable(h !== null);
+      if (h?.limits.retention_ttl_seconds) {
+        setRetentionSeconds(h.limits.retention_ttl_seconds);
+      }
+    });
+  }, [consentOpen]);
+
+  useEffect(() => {
+    return () => {
+      sseUnsubRef.current?.();
+      sseUnsubRef.current = null;
+    };
+  }, []);
+
+  const attachSongEventStream = useCallback(
+    (trackId: string, songId: string, jobId: string, trackDuration: number) => {
+      sseUnsubRef.current?.();
+      setActiveJobId(jobId);
+      const unsub = subscribeSongEvents(songId, {
+        onProgress: (job) => {
+          const label = job.stage.replace(/_/g, " ");
+          setTranscribeStatus(`Pipeline: ${label}...`);
+          setTranscribeProgress(Math.max(0.05, job.overall_progress));
+        },
+        onReady: async (job) => {
+          sseUnsubRef.current = null;
+          setActiveJobId(null);
+          try {
+            const doc = await getSongTimeline(songId);
+            let nextScenes: ScenePlan[] | null = null;
+            try {
+              const planRes = await requestScenePlans(doc, { useAi: false });
+              nextScenes = planRes.scenes;
+            } catch {
+              // Local deterministic fallback
+            }
+            const resolvedScenes =
+              nextScenes && nextScenes.length > 0
+                ? nextScenes
+                : buildDefaultScenesFromLyrics(doc, trackDuration);
+
+            setLyrics(doc);
+            setScenes(resolvedScenes);
+            setTranscribeStatus(null);
+            setTranscribeProgress(0);
+
+            const allTracks = loadLibraryTracks();
+            const updated = allTracks.map((t) =>
+              t.id === trackId
+                ? {
+                    ...t,
+                    backendSongId: songId,
+                    backendJobId: job.job_id,
+                    processingStatus: "completed" as const,
+                    processingStage: "ready",
+                    processingProgress: 1,
+                    processingStages: job.stages,
+                    processingWarnings: job.warnings,
+                    processingError: null,
+                    lyrics: doc,
+                    scenes: resolvedScenes,
+                  }
+                : t,
+            );
+            setTracks(updated);
+            saveLibraryTracks(updated);
+            setActiveTrack((prev) =>
+              prev && prev.id === trackId
+                ? {
+                    ...prev,
+                    backendSongId: songId,
+                    lyrics: doc,
+                    scenes: resolvedScenes,
+                  }
+                : prev,
+            );
+          } catch (err) {
+            setTranscribeStatus(null);
+            setAudioLoadError(
+              err instanceof Error ? err.message : "Failed to load aligned lyrics.",
+            );
+          }
+        },
+        onError: (msg) => {
+          sseUnsubRef.current = null;
+          setActiveJobId(null);
+          setTranscribeStatus(null);
+          setAudioLoadError(msg);
+        },
+      });
+      sseUnsubRef.current = unsub;
+    },
+    [],
+  );
+
+  const handleConfirmTranscribe = async () => {
+    if (!activeTrack) return;
+    setConsentOpen(false);
+    setAudioLoadError(null);
+
+    const blob = await loadTrackAudioBlob(activeTrack.id);
+    if (!blob) {
+      setAudioLoadError(
+        "Audio file not found in local storage. Re-import it in Studio & Library.",
+      );
+      return;
+    }
+
+    setTranscribeStatus("Uploading audio...");
+    setTranscribeProgress(0.05);
+
+    try {
+      const { song, job } = await uploadSong(blob, activeTrack.fileName, {
+        vocalIsolation: "auto",
+        enableAlignment: true,
+        onUploadProgress: (frac) => {
+          setTranscribeStatus("Uploading audio...");
+          setTranscribeProgress(Math.max(0.05, frac * 0.2));
+        },
+      });
+      setTranscribeStatus("Queued for AI recognition & alignment...");
+      attachSongEventStream(activeTrack.id, song.id, job.job_id, activeTrack.duration);
+    } catch (err) {
+      setTranscribeStatus(null);
+      setActiveJobId(null);
+      setAudioLoadError(
+        err instanceof BackendApiError
+          ? err.message
+          : "Backend unreachable. Start the FastAPI server or click Lyrics to paste/import LRC.",
+      );
+    }
+  };
+
+  const handleCancelTranscribe = async () => {
+    sseUnsubRef.current?.();
+    sseUnsubRef.current = null;
+    const id = activeJobId;
+    setActiveJobId(null);
+    setTranscribeStatus(null);
+    setTranscribeProgress(0);
+    if (id) {
+      try {
+        await cancelSongJob(id);
+      } catch {
+        // Ignore if job already finished
+      }
+    }
+  };
+
+  const handleRealignLines = async (lineIds: string[], updatedDoc: LyricsDocument) => {
+    if (!activeTrack?.backendSongId) return;
+    try {
+      await saveSongLyrics(activeTrack.backendSongId, updatedDoc, "Manual edit before re-align");
+      const job = await realignSongLines(activeTrack.backendSongId, lineIds, "lines");
+      setTranscribeStatus("Re-aligning edited line(s)...");
+      setTranscribeProgress(0.2);
+      attachSongEventStream(
+        activeTrack.id,
+        activeTrack.backendSongId,
+        job.job_id,
+        activeTrack.duration,
+      );
+    } catch (err) {
+      setAudioLoadError(
+        err instanceof Error ? err.message : "Could not schedule line re-alignment.",
+      );
+    }
+  };
+
+  const handleAlignOfficialLyrics = async (rawText: string) => {
+    if (!activeTrack?.backendSongId) return;
+    try {
+      const job = await alignUserLyrics(activeTrack.backendSongId, rawText);
+      setTranscribeStatus("Aligning pasted official lyrics...");
+      setTranscribeProgress(0.15);
+      attachSongEventStream(
+        activeTrack.id,
+        activeTrack.backendSongId,
+        job.job_id,
+        activeTrack.duration,
+      );
+    } catch (err) {
+      setAudioLoadError(
+        err instanceof Error ? err.message : "Could not align official lyrics.",
+      );
+    }
+  };
+
+  const handleExportPoster = (format: "png" | "svg") => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    const baseName = (activeTrack?.title || "lyrica-garden")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-");
+    const a = document.createElement("a");
+    if (format === "png") {
+      a.href = rt.exportGardenPng();
+      a.download = `${baseName}.png`;
+      a.click();
+    } else {
+      const svgBlob = new Blob([rt.exportGardenSvg()], {
+        type: "image/svg+xml;charset=utf-8",
+      });
+      const url = URL.createObjectURL(svgBlob);
+      a.href = url;
+      a.download = `${baseName}.svg`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
   };
 
@@ -443,11 +712,14 @@ export function VisualizerWorkspace() {
             <span>Library</span>
           </Link>
 
-          <div className="hidden sm:block">
-            <div className="font-editorial text-xl tracking-wide text-[#f4efe6]">
+          <div className="hidden min-w-0 max-w-[240px] sm:block xl:max-w-[320px]">
+            <div
+              title={activeTrack ? activeTrack.title : "Visualizer Playground"}
+              className="font-editorial truncate text-xl tracking-wide text-[#f4efe6]"
+            >
               {activeTrack ? activeTrack.title : "Visualizer Playground"}
             </div>
-            <div className="text-[11px] text-[#9e988f]">
+            <div className="truncate text-[11px] text-[#9e988f]">
               {activeTrack
                 ? `${activeTrack.artist} · Local BYOM`
                 : "Standalone Deterministic Stage · Type any lyrics"}
@@ -530,6 +802,70 @@ export function VisualizerWorkspace() {
           </button>
         </div>
       </header>
+
+      {/* Live Transcription Progress Pill */}
+      {transcribeStatus && (
+        <div className="fixed top-20 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 border border-[#1d63ff]/50 bg-[#080e1d]/95 px-5 py-3 text-xs text-[#c7dcff]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#3b82ff]" />
+          <span>{transcribeStatus}</span>
+          <span className="font-mono text-[11px] text-[#8ab4ff]">
+            {Math.round(transcribeProgress * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleCancelTranscribe()}
+            className="ml-1 border border-[rgba(244,239,230,0.2)] px-2 py-0.5 text-[10px] uppercase tracking-[0.14em] text-[#9e988f] hover:border-[#ff475d] hover:text-[#ff475d]"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {/* Subtle Action Prompt when an uploaded song has no lyrics yet */}
+      {activeTrack &&
+        lyrics.lines.length === 0 &&
+        !transcribeStatus &&
+        !emptyPromptDismissed &&
+        !lyricsOpen &&
+        !settingsOpen && (
+          <div className="fixed top-1/2 left-1/2 z-20 w-[90vw] max-w-md -translate-x-1/2 -translate-y-1/2 border border-[rgba(244,239,230,0.16)] bg-[#050506]/82 px-7 py-6 text-center backdrop-blur-sm">
+            <span className="text-[10px] uppercase tracking-[0.24em] text-[#9e988f]">
+              No Lyrics Synced Yet
+            </span>
+            <p className="font-editorial mt-2 text-2xl font-light text-[#f4efe6]">
+              Generate or import lyrics for this track
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-[#9e988f]">
+              Audio plays locally with Web Audio reactivity. Transcribe lyrics
+              automatically via the backend, or paste `.lrc` / plain lyrics.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setConsentOpen(true)}
+                className="inline-flex items-center gap-2 bg-[#dc1e35] px-5 py-2.5 text-[10px] uppercase tracking-[0.2em] text-[#f4efe6] transition-colors hover:bg-[#ff2e47]"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Auto-Transcribe
+              </button>
+              <button
+                type="button"
+                onClick={() => setLyricsOpen(true)}
+                className="inline-flex items-center gap-2 border border-[rgba(244,239,230,0.24)] px-4 py-2.5 text-[10px] uppercase tracking-[0.2em] text-[#f4efe6] transition-colors hover:border-[#f4efe6]"
+              >
+                <FileEdit className="h-3.5 w-3.5" />
+                Add / Import Lyrics
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEmptyPromptDismissed(true)}
+              className="mt-4 text-[10px] uppercase tracking-[0.2em] text-[#66615a] hover:text-[#9e988f]"
+            >
+              Continue Instrumental Only
+            </button>
+          </div>
+        )}
 
       {/* Error Toast if audio failed or autoplay blocked */}
       {audioLoadError && (
@@ -696,6 +1032,7 @@ export function VisualizerWorkspace() {
         settings={settings}
         onChange={updateSettings}
         onClose={() => setSettingsOpen(false)}
+        onExportPoster={handleExportPoster}
       />
 
       {/* Lyrics / Playground Text Editor Drawer */}
@@ -703,6 +1040,7 @@ export function VisualizerWorkspace() {
         open={lyricsOpen}
         isPlaygroundMode={isPlaygroundMode}
         trackDuration={duration}
+        backendSongId={activeTrack?.backendSongId ?? null}
         lyrics={lyrics}
         onClose={() => setLyricsOpen(false)}
         onSaveLyrics={handleSaveLyrics}
@@ -710,6 +1048,32 @@ export function VisualizerWorkspace() {
           handleSeek(sec);
           if (!isPlaying) handleTogglePlay();
         }}
+        onRealignLine={(lineId, doc) => {
+          setLyricsOpen(false);
+          void handleRealignLines([lineId], doc);
+        }}
+        onAlignOfficialLyrics={(text) => {
+          setLyricsOpen(false);
+          void handleAlignOfficialLyrics(text);
+        }}
+        onRequestBackendTranscribe={
+          activeTrack
+            ? () => {
+                setLyricsOpen(false);
+                setConsentOpen(true);
+              }
+            : undefined
+        }
+      />
+
+      {/* Audio Upload Consent Modal for in-visualizer transcription */}
+      <ConsentModal
+        open={consentOpen}
+        trackTitle={activeTrack?.title || ""}
+        retentionSeconds={retentionSeconds}
+        backendReachable={backendReachable}
+        onConfirm={() => void handleConfirmTranscribe()}
+        onCancel={() => setConsentOpen(false)}
       />
     </div>
   );

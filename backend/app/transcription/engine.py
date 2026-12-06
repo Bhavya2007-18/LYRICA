@@ -11,7 +11,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 
 class TranscriptionError(Exception):
@@ -62,6 +62,7 @@ class Transcriber(Protocol):
         *,
         language: str | None = None,
         model_size: str = "small",
+        on_progress: Callable[[float], None] | None = None,
     ) -> TranscriptionResult: ...
 
 
@@ -155,14 +156,24 @@ class FasterWhisperTranscriber:
         *,
         language: str | None = None,
         model_size: str = "small",
+        on_progress: Callable[[float], None] | None = None,
     ) -> TranscriptionResult:
         model = self._get_model(model_size)
+        # Use beam_size=1 on CPU for ~3x faster transcription on full-length songs
+        use_fast_beam = self._device == "cpu" or (
+            self._device == "auto" and not _cuda_available()
+        )
+        audio_input = _load_pcm16_mono_16k(audio_path)
         raw_segments, info = model.transcribe(  # type: ignore[attr-defined]
-            str(audio_path),
+            audio_input,
             language=language,
             word_timestamps=True,
-            vad_filter=True,
+            beam_size=1 if use_fast_beam else 5,
+            # Speech-only Silero VAD aggressively drops singing over instruments.
+            vad_filter=False,
+            condition_on_previous_text=False,
         )
+        total_duration = float(getattr(info, "duration", 0.0) or 0.0)
         segments: list[RawSegment] = []
         for seg in raw_segments:
             words: list[RawWord] = []
@@ -182,21 +193,55 @@ class FasterWhisperTranscriber:
                 if avg_logprob is not None
                 else None
             )
+            seg_end = max(float(seg.start), float(seg.end))
             segments.append(
                 RawSegment(
                     text=str(seg.text).strip(),
                     start=max(0.0, float(seg.start)),
-                    end=max(float(seg.start), float(seg.end)),
+                    end=seg_end,
                     words=words,
                     confidence=seg_conf,
                 )
             )
+            if on_progress and total_duration > 0:
+                on_progress(min(0.99, max(0.0, seg_end / total_duration)))
+        if on_progress:
+            on_progress(1.0)
         return TranscriptionResult(
             language=getattr(info, "language", language),
             segments=segments,
             backend_name="faster_whisper",
             model_size=model_size,
         )
+
+
+def _load_pcm16_mono_16k(audio_path: Path):
+    """Read 16kHz mono 16-bit PCM WAV directly into float32 numpy array.
+
+    Bypasses PyAV `av.open(..., metadata_errors=...)` version incompatibilities
+    in faster-whisper while preserving exact audio samples.
+    """
+    import wave
+
+    try:
+        import numpy as np  # type: ignore[import-not-found]
+
+        with wave.open(str(audio_path), "rb") as wf:
+            if wf.getnchannels() == 1 and wf.getsampwidth() == 2 and wf.getframerate() == 16000:
+                raw = wf.readframes(wf.getnframes())
+                return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    except Exception:
+        pass
+    return str(audio_path)
+
+
+def _cuda_available() -> bool:
+    try:
+        import torch  # type: ignore[import-not-found]
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
 
 
 class OpenAIWhisperTranscriber:
@@ -216,6 +261,7 @@ class OpenAIWhisperTranscriber:
         *,
         language: str | None = None,
         model_size: str = "small",
+        on_progress: Callable[[float], None] | None = None,
     ) -> TranscriptionResult:
         model = self._get_model(model_size)
         res = model.transcribe(  # type: ignore[attr-defined]

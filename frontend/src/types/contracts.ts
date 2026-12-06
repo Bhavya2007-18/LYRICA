@@ -1,7 +1,33 @@
 /**
- * Canonical frontend/backend data contracts.
- * Mirrors backend/app/schemas/{lyrics,jobs,scenes}.py and 02_SYSTEM_ARCHITECTURE.md §6.
+ * Canonical frontend/backend data contracts (Schema v2, backward-compatible with v1).
+ * Mirrors backend/app/schemas/{lyrics,jobs,scenes,songs}.py.
  */
+
+export type TimingSource =
+  | "forced_alignment_chars"
+  | "forced_alignment"
+  | "asr_word"
+  | "manual"
+  | "estimated";
+
+export type Granularity = "syllable" | "word" | "line";
+
+export interface TimedPhoneme {
+  symbol: string;
+  start: number;
+  end: number;
+  confidence?: number | null;
+}
+
+export interface TimedSyllable {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+  confidence?: number | null;
+  timing_source?: TimingSource;
+  sustained?: boolean;
+}
 
 export interface TimedWord {
   id: string;
@@ -11,6 +37,9 @@ export interface TimedWord {
   confidence?: number | null;
   uncertain?: boolean;
   original_text?: string | null;
+  timing_source?: TimingSource;
+  syllables?: TimedSyllable[];
+  phonemes?: TimedPhoneme[];
 }
 
 export interface LyricLine {
@@ -19,15 +48,46 @@ export interface LyricLine {
   end: number;
   text: string;
   words: TimedWord[];
+  confidence?: number | null;
+  granularity?: Granularity | null;
   uncertain?: boolean;
+  needs_realign?: boolean;
+  flags?: string[];
   original_text?: string | null;
 }
 
+export interface SongSection {
+  kind: "instrumental" | "silence" | "vocal" | "intro" | "outro";
+  start: number;
+  end: number;
+}
+
+export interface LanguageInfo {
+  primary?: string | null;
+  detected: string[];
+  script: string;
+}
+
+export interface AlignmentMetadata {
+  asr_model: string;
+  align_model: string;
+  separation: string;
+  device: string;
+  pipeline_version: string;
+  notes?: string[];
+}
+
 export interface LyricsDocument {
+  schema_version?: number;
   id: string;
+  song_id?: string | null;
   language?: string | null;
-  source: "generated" | "manual" | "imported";
+  language_info?: LanguageInfo | null;
+  granularity?: Granularity;
+  source: "generated" | "manual" | "imported" | "edited" | "user_lyrics";
   lines: LyricLine[];
+  sections?: SongSection[];
+  alignment?: AlignmentMetadata | null;
   version: number;
   duration?: number | null;
   metadata?: Record<string, string | number | boolean>;
@@ -160,6 +220,7 @@ export interface AudioFeatures {
 }
 
 export type VisualizerPresetId =
+  | "type-garden"
   | "botanical-noir"
   | "ethereal-bloom"
   | "kinetic-type"
@@ -178,6 +239,7 @@ export interface VisualizerSettings {
   floralScale: number; // 0.5..1.5
   atmosphere: number; // 0..1
   audioReactivity: number; // 0..1.5
+  audioLatencyOffsetMs: number; // -150..150 calibration offset
   reducedMotion: boolean;
   showDiagnostics: boolean;
 }
@@ -188,6 +250,13 @@ export type TrackProcessingStatus =
   | "processing"
   | "completed"
   | "failed";
+
+export interface StageEventRecord {
+  stage: string;
+  status: "pending" | "running" | "completed" | "skipped" | "failed";
+  reason?: string | null;
+  progress: number;
+}
 
 export interface TrackItem {
   id: string;
@@ -203,9 +272,12 @@ export interface TrackItem {
   seed: number;
   hasLocalAudio: boolean;
   processingStatus: TrackProcessingStatus;
+  backendSongId?: string | null;
   backendJobId?: string | null;
   processingStage?: string;
   processingProgress?: number;
+  processingStages?: StageEventRecord[];
+  processingWarnings?: string[];
   processingError?: string | null;
   lyrics: LyricsDocument | null;
   scenes: ScenePlan[] | null;
@@ -224,6 +296,47 @@ export interface BackendJobResponse {
   warnings: string[];
 }
 
+export interface ProcessingJobApiResponse {
+  job_id: string;
+  song_id: string;
+  type: string;
+  status: string;
+  stage: string;
+  stage_progress: number;
+  overall_progress: number;
+  attempt: number;
+  stages: StageEventRecord[];
+  warnings: string[];
+  error: { code: string; message: string } | null;
+  created_at: string;
+  updated_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface SongApiResponse {
+  id: string;
+  title: string;
+  artist: string;
+  original_filename: string;
+  mime: string;
+  file_size: number;
+  duration_s: number;
+  sample_rate: number;
+  channels: number;
+  codec: string;
+  status: string;
+  latest_version: number;
+  granularity?: Granularity | null;
+  language?: string | null;
+  audio_url: string;
+  events_url: string;
+  timeline_url: string;
+  created_at: string;
+  expires_at: string;
+  latest_job?: ProcessingJobApiResponse | null;
+}
+
 export interface BackendHealthResponse {
   status: string;
   ffmpeg_available: boolean;
@@ -237,4 +350,17 @@ export interface BackendHealthResponse {
     retention_ttl_seconds: number;
   };
   active_jobs: number;
+}
+
+export interface ReadinessApiResponse {
+  status: "ready" | "degraded" | "unavailable";
+  database: boolean;
+  storage: boolean;
+  ffmpeg: boolean;
+  ffprobe: boolean;
+  ml_backends: Record<string, boolean>;
+  cached_align_models: Record<string, boolean>;
+  worker_mode: string;
+  queued_jobs: number;
+  running_jobs: number;
 }
